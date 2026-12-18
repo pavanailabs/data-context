@@ -4,6 +4,13 @@ app:
     name: nodejs24.x
     memoryMB: 512
     architecture: arm64
+  # One installation shared by Jira (required) and Confluence (optional): a single catalog in
+  # Forge storage, and one installation for the MCP server to route to.
+  compatibility:
+    jira:
+      required: true
+    confluence:
+      required: false
   # Required for apps with a rovo:mcp module (enforced from 5 Jan 2027).
   rovo:
     tag: datactx
