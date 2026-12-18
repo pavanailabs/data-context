@@ -1,0 +1,20 @@
+{
+  "name": "data-context",
+  "version": "0.1.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@forge/api": "^8.6.0",
+    "@forge/bridge": "^7.5.1",
+    "@forge/kvs": "^2.1.4",
+    "@forge/react": "^12.6.2",
+    "@forge/resolver": "^2.0.2",
+    "react": "^18.3.1"
+  },
+  "description": "Data Context: who owns a table or column, why it changed, and what breaks if you change it. Forge app with a Rovo agent and an MCP server.",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "lint": "forge lint",
+    "deploy": "forge deploy --non-interactive -e development"
+  }
+}

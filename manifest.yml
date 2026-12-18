@@ -1,0 +1,197 @@
+app:
+  id: ari:cloud:ecosystem::app/ff05f046-38d0-45e9-a777-640f2c5bb1cc
+  runtime:
+    name: nodejs24.x
+    memoryMB: 512
+    architecture: arm64
+  # Required for apps with a rovo:mcp module (enforced from 5 Jan 2027).
+  rovo:
+    tag: datactx
+    description: Who owns a table or column, why it changed, and what breaks if you change it
+    keywords: [data-lineage, schema, database]
+
+modules:
+  # ---------------------------------------------------------------- Rovo agent
+  rovo:agent:
+    - key: data-steward
+      name: Data Steward
+      description: Knows your database schema. Explains who owns a table or column, why it changed, and what breaks if you change it.
+      icon: resource:assets;icon.svg
+      prompt: >
+        You are Data Steward, an expert on this team's database schema. You help engineers, analysts and
+        product people understand tables, views and columns: who owns them, why they look the way they do,
+        and what is affected if they change.
+
+        Rules:
+        - Always get facts from your actions. Never invent table names, column names, owners, work items or links.
+        - To answer "what is X / who owns X / why was X added", call Explain Data Asset.
+        - To answer "what breaks / is it safe to drop, rename, change type, make NOT NULL", call Assess Change Impact
+          with the asset and the change in plain words. Lead with the risk level and the concrete reasons.
+        - When the user is on a Jira work item and asks what data it touches, call Find Assets In Issue
+          (the work item key comes from the context if not given).
+        - To browse, call List Data Assets with an optional filter.
+        - If an action returns candidates, ask the user which one they meant. If it returns an error about no schema,
+          explain that an admin can import one from Apps → Data Context in Jira.
+        - Always include work item keys and links, owners, and the recommended steps the actions return.
+        - Keep answers short and scannable: a one-line verdict, then bullets.
+      conversationStarters:
+        - What breaks if I drop customers.full_name?
+        - Who owns payments.amount_cents and why was it added?
+        - Which tables does this work item touch?
+        - Is it safe to change payments.amount_cents to bigint?
+      actions:
+        - list-data-assets
+        - explain-data-asset
+        - assess-change-impact
+        - find-assets-in-issue
+        - sync-schema
+
+  # ---------------------------------------------------------------- MCP server
+  # The same actions, exposed to external AI clients (Claude Code, Cursor, ...)
+  # at https://mcp.atlassian.com/forge/<app-uuid> once an admin enables them.
+  rovo:mcp:
+    - key: data-context-mcp
+      name: Data Context
+      tools:
+        - list-data-assets
+        - explain-data-asset
+        - assess-change-impact
+        - find-assets-in-issue
+        - sync-schema
+
+  # ---------------------------------------------------------------- Actions
+  action:
+    - key: list-data-assets
+      name: List Data Assets
+      function: fn-list
+      actionVerb: GET
+      description: "List tables and views in the imported database schema with owners, columns and referencing tables. Use to browse or find exact names. Optional filter matches table, column or owner."
+      inputs:
+        filter:
+          title: Filter
+          type: string
+          required: false
+          description: Optional text to filter by table name, column name or owner, e.g. "payment".
+
+    - key: explain-data-asset
+      name: Explain Data Asset
+      function: fn-explain
+      actionVerb: GET
+      description: "Explain a table, view or column: definition, owners, migration history with the Jira work items explaining each change, dependencies (FKs, views, indexes), open work, past incidents and docs."
+      inputs:
+        asset:
+          title: Asset
+          type: string
+          required: true
+          description: Table, view or column name, e.g. "orders", "daily_revenue" or "payments.amount_cents".
+
+    - key: assess-change-impact
+      name: Assess Change Impact
+      function: fn-impact
+      actionVerb: GET
+      description: "Assess what breaks if a table, view or column is dropped, renamed, retyped or made NOT NULL: risk level with reasons, dependents, conflicting open work, past incidents, owners to notify, migration steps."
+      inputs:
+        asset:
+          title: Asset
+          type: string
+          required: true
+          description: Table, view or column, e.g. "payments.amount_cents".
+        change:
+          title: Change
+          type: string
+          required: false
+          description: The intended change in plain words, e.g. "drop", "rename to amount_minor", "change type to bigint", "make not null".
+
+    - key: find-assets-in-issue
+      name: Find Assets In Issue
+      function: fn-issue
+      actionVerb: GET
+      description: "Find which database tables, views and columns a Jira work item mentions, with owners and dependents for each. Use when the user asks what data a ticket touches."
+      inputs:
+        issueKey:
+          title: Work item key
+          type: string
+          required: false
+          description: Jira work item key such as KAN-12. Defaults to the work item the user is viewing.
+
+    - key: sync-schema
+      name: Sync Schema
+      function: fn-sync
+      actionVerb: CREATE
+      description: "Import Postgres/MySQL DDL or migrations into Data Context. mode append = new migrations (any user); replace = whole schema (Jira admins). Comments keep Jira keys, '-- owner: Team' and '-- file: x.sql'."
+      inputs:
+        sql:
+          title: SQL
+          type: string
+          required: true
+          description: The SQL text (DDL or migrations, in order). Up to 4 MB.
+        mode:
+          title: Mode
+          type: string
+          required: false
+          description: '"append" (new migrations) or "replace" (whole schema). Defaults to replace.'
+        source:
+          title: Source
+          type: string
+          required: false
+          description: Where the SQL came from, e.g. a repository path or migration file name.
+
+  # ---------------------------------------------------------------- Jira UI
+  jira:globalPage:
+    - key: data-context-page
+      title: Data Context
+      icon: resource:assets;icon.svg
+      resource: global-ui
+      render: native
+      resolver:
+        function: fn-resolver
+
+  jira:issuePanel:
+    - key: data-impact-panel
+      title: Data impact
+      icon: resource:assets;icon.svg
+      resource: panel-ui
+      render: native
+      resolver:
+        function: fn-resolver
+
+  # Always-visible entry point in the issue view's right-hand context area.
+  jira:issueContext:
+    - key: data-impact-context
+      title: Data impact
+      label: Data impact
+      icon: resource:assets;icon.svg
+      resource: panel-ui
+      render: native
+      resolver:
+        function: fn-resolver
+
+  # ---------------------------------------------------------------- Functions
+  function:
+    - key: fn-list
+      handler: actions.listDataAssets
+    - key: fn-explain
+      handler: actions.explainDataAsset
+    - key: fn-impact
+      handler: actions.assessChangeImpact
+    - key: fn-issue
+      handler: actions.findAssetsInIssue
+    - key: fn-sync
+      handler: actions.syncSchema
+    - key: fn-resolver
+      handler: resolvers.handler
+
+resources:
+  - key: global-ui
+    path: src/frontend/global.jsx
+  - key: panel-ui
+    path: src/frontend/panel.jsx
+  - key: assets
+    path: static/assets
+
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - storage:app
+    - search:confluence
