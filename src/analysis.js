@@ -56,9 +56,32 @@ function resolveAsset(catalog, input) {
 /* ------------------------------------------------------------------ */
 
 /** Regexes that decide whether a piece of text really mentions an asset. */
-function mentionMatchers(asset) {
-  const t = esc(asset.table.split('.').pop());
-  if (asset.kind !== 'column') return [new RegExp(`(^|[^\\w])${t}(?![\\w])`, 'i')];
+/** Words that show a text is about the database rather than the business concept. */
+const SCHEMA_WORDS = /\b(tables?|columns?|schema|sql|ddl|migrations?|database|db|index(es)?|foreign keys?|materiali[sz]ed views?|alter|backfill)\b/i;
+
+/** Distinctive column names of a table (with an underscore and not generic), as one regex. */
+function distinctiveColumns(catalog, tableKey) {
+  const names = (catalog?.tables?.[tableKey]?.columns || []).map((c) => c.name).filter((n) => n.includes('_') && !GENERIC_COLUMNS.has(n));
+  return names.length ? new RegExp(`(^|[^\\w])(${names.map(esc).join('|')})(?![\\w])`, 'i') : null;
+}
+
+/**
+ * Matchers deciding whether a text really mentions an asset.
+ * Table and view names that are ordinary words ("orders", "payments") appear in plenty of
+ * tickets that are about the business, not the table ("Orders are getting duplicated"). For
+ * those, the name only counts next to a schema signal: a qualified reference (orders.total),
+ * one of the table's distinctive columns, or a word such as "table", "migration" or "SQL".
+ */
+function mentionMatchers(asset, catalog) {
+  const name = asset.table.split('.').pop();
+  const t = esc(name);
+  if (asset.kind !== 'column') {
+    const word = new RegExp(`(^|[^\\w])${t}(?![\\w])`, 'i');
+    if (/[_.]/.test(name)) return [word];
+    const qualifiedRef = new RegExp(`(^|[^\\w])${t}\\.[a-z_]`, 'i');
+    const cols = distinctiveColumns(catalog, asset.table);
+    return [{ test: (s) => qualifiedRef.test(s) || (word.test(s) && (SCHEMA_WORDS.test(s) || !!cols?.test(s))) }];
+  }
   const c = esc(asset.column);
   const qualified = new RegExp(`(^|[^\\w])${t}\\.${c}(?![\\w])`, 'i');
   if (GENERIC_COLUMNS.has(asset.column)) return [qualified];
@@ -68,8 +91,8 @@ function mentionMatchers(asset) {
   return [qualified, { test: (s) => bare.test(s) && tableWord.test(s) }];
 }
 
-function mentions(text, asset) {
-  return mentionMatchers(asset).some((m) => m.test(text));
+function mentions(text, asset, catalog) {
+  return mentionMatchers(asset, catalog).some((m) => m.test(text));
 }
 
 /** A short excerpt of `text` around the first mention of the asset. */
@@ -81,15 +104,21 @@ function snippet(text, asset) {
 }
 
 /** JQL that over-fetches candidate issues; `mentions()` then filters precisely. */
-function jqlFor(asset) {
+function jqlFor(asset, catalog) {
   const q = (s) => `"${String(s).replace(/["\\]/g, '')}"`;
   const tableName = asset.table.split('.').pop();
   const clauses = [];
   if (asset.kind === 'column') {
     clauses.push(`text ~ ${q(`${tableName}.${asset.column}`)}`);
     if (!GENERIC_COLUMNS.has(asset.column)) clauses.push(`text ~ ${q(asset.column)}`);
+  } else if (/[_.]/.test(tableName)) {
+    clauses.push(`text ~ ${q(tableName)}`);
   } else {
-    clauses.push(`text ~ ${q(tableName)}`, `text ~ ${q(`${tableName}*`)}`);
+    // Ordinary words: ask Jira for the name together with a schema word, plus the table's
+    // distinctive columns, so business tickets do not crowd the real ones out of the results.
+    clauses.push(`text ~ ${q(`${tableName} AND (table OR tables OR column OR schema OR migration OR sql OR database OR index)`)}`);
+    const cols = (catalog?.tables?.[asset.table]?.columns || []).map((c) => c.name).filter((n) => n.includes('_') && !GENERIC_COLUMNS.has(n)).slice(0, 6);
+    cols.forEach((c) => clauses.push(`text ~ ${q(c)}`));
   }
   return `(${clauses.join(' OR ')}) ORDER BY updated DESC`;
 }
@@ -104,15 +133,15 @@ function findAssetsInText(catalog, text) {
     // If the text names columns of this table explicitly (table.column), trust only those;
     // otherwise fall back to distinctive bare column names next to the table name.
     const qualified = cols.filter((a) => mentionMatchers(a)[0].test(text));
-    const hits = qualified.length ? qualified : cols.filter((a) => mentions(text, a));
+    const hits = qualified.length ? qualified : cols.filter((a) => mentions(text, a, catalog));
     hits.forEach((a) => found.push(a));
     const columnHit = hits.length > 0;
-    if (!columnHit && mentions(text, tableAsset)) found.push(tableAsset);
+    if (!columnHit && mentions(text, tableAsset, catalog)) found.push(tableAsset);
     if (columnHit) seenTables.add(t.key);
   }
   for (const v of Object.values(catalog.views)) {
     const a = { kind: 'view', table: v.key, id: v.key };
-    if (mentions(text, a)) found.push(a);
+    if (mentions(text, a, catalog)) found.push(a);
   }
   return found;
 }
@@ -198,6 +227,10 @@ function historyOf(catalog, asset) {
 /* Work context (Jira + Confluence)                                    */
 /* ------------------------------------------------------------------ */
 
+const LIST_MAX = 10;
+/** "A-1, A-2, A-3 and 4 more" */
+const keyList = (items, max = 5) => `${items.slice(0, max).map((i) => i.key).join(', ')}${items.length > max ? ` and ${items.length - max} more` : ''}`;
+
 const slimIssue = (i) => ({ key: i.key, summary: i.summary, type: i.type, status: i.status, assignee: i.assignee?.name || null, url: i.url });
 
 /**
@@ -216,10 +249,10 @@ async function workContext(catalog, asset, history) {
     searches.push(searchIssues(`key in (${historyKeys.join(',')})`, 50).then((r) => { viaApp ||= r.viaApp; r.issues.forEach((i) => byKey.set(i.key, { ...i, via: 'migration' })); })
       .catch((e) => notes.push(`Could not load issues from migration history: ${e.message.slice(0, 120)}`)));
   }
-  searches.push(searchIssues(jqlFor(asset), 50).then((r) => {
+  searches.push(searchIssues(jqlFor(asset, catalog), 50).then((r) => {
     viaApp ||= r.viaApp;
     for (const i of r.issues) {
-      if (!mentions(i.text, asset)) continue;
+      if (!mentions(i.text, asset, catalog)) continue;
       const existing = byKey.get(i.key);
       byKey.set(i.key, { ...i, via: existing ? 'migration+mention' : 'mention', excerpt: snippet(i.text, asset) });
     }
@@ -242,7 +275,8 @@ async function workContext(catalog, asset, history) {
   }));
   await Promise.all(searches);
 
-  const issues = [...byKey.values()];
+  // Work items linked from migrations first, then the most recently updated mentions.
+  const issues = [...byKey.values()].sort((a, b) => (b.via.startsWith('migration') ? 1 : 0) - (a.via.startsWith('migration') ? 1 : 0));
   const openWork = issues.filter((i) => i.isOpen && !i.isIncident);
   const incidents = issues.filter((i) => i.isIncident);
   const pastWork = issues.filter((i) => !i.isOpen && !i.isIncident);
@@ -296,9 +330,9 @@ async function explainAsset(catalog, input) {
       workItems: h.issueKeys.map((k) => (issueByKey.has(k) ? slimIssue(issueByKey.get(k)) : { key: k })),
     })),
     dependencies: dependenciesOf(catalog, asset),
-    openWork: work.openWork.map(slimIssue),
-    incidents: work.incidents.map(slimIssue),
-    otherMentions: work.pastWork.filter((i) => i.via === 'mention').map(slimIssue),
+    openWork: work.openWork.slice(0, LIST_MAX).map(slimIssue),
+    incidents: work.incidents.slice(0, LIST_MAX).map(slimIssue),
+    otherMentions: work.pastWork.filter((i) => i.via === 'mention').slice(0, LIST_MAX).map(slimIssue),
     docs: work.pages,
     notes: work.notes,
   };
@@ -354,11 +388,11 @@ async function assessImpact(catalog, input, change, opts = {}) {
   if (kind === 'not_null' && def.nullable) { score += 2; reasons.push('Existing rows may contain NULLs; the migration fails or needs a backfill.'); }
   if (work.incidents.length) {
     score += 2 * Math.min(work.incidents.length, 2);
-    reasons.push(`${work.incidents.length} past incident(s) involved it: ${work.incidents.map((i) => i.key).join(', ')}`);
+    reasons.push(`${work.incidents.length} past incident(s) involved it: ${keyList(work.incidents)}`);
   }
   if (work.openWork.length) {
     score += Math.min(work.openWork.length, 3);
-    reasons.push(`${work.openWork.length} open work item(s) touch it and may conflict: ${work.openWork.map((i) => i.key).join(', ')}`);
+    reasons.push(`${work.openWork.length} open work item(s) touch it and may conflict: ${keyList(work.openWork)}`);
   }
   if (deps.indexes.length && (destructive || kind === 'type')) { score += 1; reasons.push(`${deps.indexes.length} index(es) include it and will be rebuilt or dropped.`); }
   const level = score >= 7 ? 'HIGH' : score >= 3 ? 'MEDIUM' : 'LOW';
@@ -370,8 +404,8 @@ async function assessImpact(catalog, input, change, opts = {}) {
   if (kind === 'not_null') steps.push('Backfill NULLs first, add the constraint as NOT VALID (Postgres) and validate separately to avoid a long lock.');
   if (deps.views.some((v) => v.materialized)) steps.push(`Plan a refresh of ${deps.views.filter((v) => v.materialized).map((v) => v.view).join(', ')} after deploying.`);
   if (deps.referencedBy.length && destructive) steps.push(`Update or drop the foreign keys in ${[...new Set(deps.referencedBy.map((d) => d.table))].join(', ')} first.`);
-  if (work.openWork.length) steps.push(`Coordinate with the assignees of ${work.openWork.map((i) => i.key).join(', ')} before merging.`);
-  if (work.incidents.length) steps.push(`Re-read ${work.incidents.map((i) => i.key).join(', ')} – this asset has caused incidents before.`);
+  if (work.openWork.length) steps.push(`Coordinate with the assignees of ${keyList(work.openWork, 3)} before merging.`);
+  if (work.incidents.length) steps.push(`Re-read ${keyList(work.incidents, 3)} – this asset has caused incidents before.`);
   const notify = [owners.team, ...owners.people.map((p) => p.name), ...deps.referencedBy.map((d) => d.owner), ...deps.views.map((v) => v.owner)].filter(Boolean);
 
   return {
@@ -379,8 +413,9 @@ async function assessImpact(catalog, input, change, opts = {}) {
     change: !change || kind === 'modify' ? `Context for any change to ${asset.id}` : `${CHANGE_LABEL[kind]} ${asset.id} (${change})`,
     risk: { level, score, reasons: reasons.length ? reasons : ['No dependents, open work or incidents found.'] },
     dependencies: deps,
-    openWork: work.openWork.map(slimIssue),
-    incidents: work.incidents.map(slimIssue),
+    openWork: work.openWork.slice(0, LIST_MAX).map(slimIssue),
+    incidents: work.incidents.slice(0, LIST_MAX).map(slimIssue),
+    ...(work.openWork.length > LIST_MAX || work.incidents.length > LIST_MAX ? { totals: { openWork: work.openWork.length, incidents: work.incidents.length } } : {}),
     owners,
     notify: [...new Set(notify)],
     recommendedSteps: steps,

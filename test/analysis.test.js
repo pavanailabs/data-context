@@ -79,3 +79,20 @@ test('infers the kind of change from a summary', () => {
   assert.equal(A.normaliseChange('Drop legacy column customers.full_name'), 'drop');
   assert.equal(A.normaliseChange('Rename orders.total_cents'), 'rename');
 });
+
+test('plain-word table names need a schema signal, so business tickets do not count', () => {
+  const orders = { kind: 'table', table: 'orders', id: 'orders' };
+  assert.equal(A.mentions('Orders are getting duplicated for some customers', orders, cat), false);
+  assert.equal(A.mentions('Campaign: email customers about their recent orders', orders, cat), false);
+  assert.equal(A.mentions('Add an index on the orders table', orders, cat), true);
+  assert.equal(A.mentions('Backfill orders where customer_id is missing', orders, cat), true);
+  assert.equal(A.mentions('checkout failing because orders.customer_id was NULL', orders, cat), true);
+  // Names with an underscore are distinctive on their own.
+  assert.equal(A.mentions('The daily_revenue numbers look off', { kind: 'view', table: 'daily_revenue', id: 'daily_revenue' }, cat), true);
+});
+
+test('JQL for plain-word tables asks for a schema word or a distinctive column', () => {
+  const jql = A.jqlFor({ kind: 'table', table: 'orders', id: 'orders' }, cat);
+  assert.match(jql, /orders AND \(table OR/);
+  assert.match(jql, /text ~ "customer_id"/);
+});

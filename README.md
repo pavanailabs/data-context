@@ -40,8 +40,9 @@ as the calling user and is never copied into storage.
 
 External MCP access is off by default, and turning it on is an admin decision:
 
-1. In **admin.atlassian.com → Apps → Sites → your site → Connected apps → data-context →
-   View app details → Tools selection**, turn on the Data Context tools.
+1. In **admin.atlassian.com → Apps → Sites → your site → Connected apps**, expand **data-context**
+   and, for each product it is installed in (Jira, and Confluence if installed), open
+   **View app details → Tools → Expose tools to MCP-compatible apps → Enable tools**.
 2. Add the server to your client. For Claude Code:
    ```bash
    claude mcp add --transport http data-context https://mcp.atlassian.com/forge/ff05f046-38d0-45e9-a777-640f2c5bb1cc

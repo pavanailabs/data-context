@@ -91,7 +91,7 @@ async function loadDemo(projectKey, by) {
 async function requireCatalog() {
   const catalog = await loadCatalog();
   if (!catalog || !Object.keys(catalog.tables || {}).length) {
-    const err = new Error('No schema has been imported yet. An admin can paste DDL or load the demo on the Data Context page in Jira (Apps → Data Context), or sync it from an MCP client with the sync_schema tool.');
+    const err = new Error('No schema has been imported yet. An admin can paste DDL or load the demo on the Data Context page in Jira (Apps → Data Context), or sync it from an MCP client with the sync-schema tool.');
     err.code = 'NO_CATALOG';
     throw err;
   }
