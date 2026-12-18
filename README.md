@@ -46,7 +46,7 @@ secure DNS (Settings → Privacy and security → Security → Use secure DNS) f
 External MCP access is off by default, and turning it on is an admin decision:
 
 1. In **admin.atlassian.com → Apps → Sites → your site → Connected apps → data-context →
-   View app details**, go to **Tools → Expose tools to MCP-compatible apps** and click **Enable tools**.
+   View app details**, scroll down the Details page to **Tools → Expose tools to MCP-compatible apps** and click **Enable tools**.
 2. Add the server to your client. For Claude Code:
    ```bash
    claude mcp add --transport http data-context https://mcp.atlassian.com/forge/ff05f046-38d0-45e9-a777-640f2c5bb1cc
