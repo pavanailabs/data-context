@@ -61,7 +61,10 @@ const CatalogTab = ({ catalog, onPick }) => {
 /* ------------------------------------------------------------------ */
 /* Explore tab                                                         */
 /* ------------------------------------------------------------------ */
-const ExploreTab = ({ asset, setAsset }) => {
+// Inputs are uncontrolled (defaultValue): a controlled value round-trips through the UI Kit bridge on every
+// keystroke and drops characters when typing fast or holding Backspace. The key remounts the field when the
+// Catalog picks an asset.
+const ExploreTab = ({ asset, setAsset, fieldKey }) => {
   const [change, setChange] = useState(CHANGE_OPTIONS[0]);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
@@ -82,7 +85,7 @@ const ExploreTab = ({ asset, setAsset }) => {
       <Inline space="space.100" alignBlock="end" shouldWrap>
         <Stack space="space.050">
           <Label labelFor="asset">Table, view or column</Label>
-          <Textfield id="asset" value={asset} placeholder="e.g. payments.amount_cents" onChange={(e) => setAsset(e.target.value)} width={320} />
+          <Textfield key={`asset-${fieldKey}`} id="asset" defaultValue={asset} placeholder="e.g. payments.amount_cents" onChange={(e) => setAsset(e.target.value)} width={320} />
         </Stack>
         <Stack space="space.050">
           <Label labelFor="change">What do you want to do?</Label>
@@ -144,7 +147,7 @@ const ImportTab = ({ isAdmin, hasCatalog, onImported }) => {
           Postgres or MySQL DDL: a schema dump, or migration files in order. Comments before a statement are kept:
           Jira keys (PAY-123) link the change to its work item, “-- owner: Payments team” declares an owner, “-- file: 004_x.sql” names the migration.
         </Text>
-        <TextArea isMonospaced minimumRows={12} value={sql} onChange={(e) => setSql(e.target.value)} placeholder={'-- file: 007_add_discounts.sql\n-- PAY-42 discounts for annual plans\n-- owner: Payments team\nALTER TABLE orders ADD COLUMN discount_cents integer;'} />
+        <TextArea isMonospaced minimumRows={12} defaultValue="" onChange={(e) => setSql(e.target.value)} placeholder={'-- file: 007_add_discounts.sql\n-- PAY-42 discounts for annual plans\n-- owner: Payments team\nALTER TABLE orders ADD COLUMN discount_cents integer;'} />
         <RadioGroup
           name="mode"
           value={mode}
@@ -182,6 +185,7 @@ const App = () => {
   const [state, setState] = useState(null);
   const [tab, setTab] = useState(0);
   const [asset, setAsset] = useState('');
+  const [picked, setPicked] = useState(0);
 
   const refresh = () => invoke('getSummary').then(setState);
   useEffect(() => { refresh(); }, []);
@@ -201,10 +205,10 @@ const App = () => {
           <Tab>Import</Tab>
         </TabList>
         <TabPanel>
-          <Box padding="space.200"><CatalogTab catalog={state.catalog} onPick={(a) => { setAsset(a); setTab(1); }} /></Box>
+          <Box padding="space.200"><CatalogTab catalog={state.catalog} onPick={(a) => { setAsset(a); setPicked((n) => n + 1); setTab(1); }} /></Box>
         </TabPanel>
         <TabPanel>
-          <Box padding="space.200"><ExploreTab asset={asset} setAsset={setAsset} /></Box>
+          <Box padding="space.200"><ExploreTab asset={asset} setAsset={setAsset} fieldKey={picked} /></Box>
         </TabPanel>
         <TabPanel>
           <Box padding="space.200"><ImportTab isAdmin={state.isAdmin} hasCatalog={!!state.catalog} onImported={refresh} /></Box>
