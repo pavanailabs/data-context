@@ -36,18 +36,24 @@ as the calling user and is never copied into storage.
    *"Is it safe to change payments.amount_cents to bigint?"* or *"Why is orders.customer_id NOT NULL?"*.
    The second question surfaces the incident that caused the hotfix migration.
 6. **Your own change (2 minutes)**: create a work item in the same project, e.g.
-   *"Add orders.gift_note for gift messages"*. In **Import**, select **Append** (the default,
-   Replace, would replace the demo schema), paste this with `KEY-1` replaced by your work item's key,
-   and click **Import**:
+   *"Add a gift_cards table so shoppers can pay with gift cards"*. In **Import**, select **Append**
+   (the default, Replace, would replace the demo schema), paste this with `KEY-1` replaced by your
+   work item's key, and click **Import**:
    ```sql
-   -- file: 006_gift_note.sql
-   -- KEY-1 shoppers can attach a gift message
+   -- file: 006_gift_cards.sql
+   -- KEY-1 shoppers can pay with gift cards
    -- owner: Checkout team
-   ALTER TABLE orders ADD COLUMN gift_note TEXT;
+   CREATE TABLE gift_cards (
+     id            BIGINT PRIMARY KEY,
+     order_id      BIGINT REFERENCES orders(id),
+     code          VARCHAR(32) NOT NULL UNIQUE,
+     balance_cents INTEGER NOT NULL
+   );
    ```
-   Then **Explore & impact** → `orders.gift_note` → **Explain**: the history shows migration 006
-   linked to your work item, with *Checkout team* as owner. Choose *Make it NOT NULL* →
-   **Assess impact**: your open work item is flagged as a possible conflict.
+   **Catalog** → `gift_cards` → **Explore** → **Explain**: owner *Checkout team*, and the history
+   shows migration 006 linked to your work item. Then **Explore & impact** → `orders` + *Rename it* →
+   **Assess impact**: three foreign keys now, including `gift_cards(order_id)`, and *Checkout team*
+   is on the notify list.
 7. **MCP (optional)**: see below.
 
 On a fresh site, the people listed as owners are you, because Load demo creates its work items as
