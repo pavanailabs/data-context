@@ -35,7 +35,23 @@ as the calling user and is never copied into storage.
 5. **Rovo**: open Rovo chat, switch the agent to **Data Steward** and ask
    *"Is it safe to change payments.amount_cents to bigint?"* or *"Why is orders.customer_id NOT NULL?"*.
    The second question surfaces the incident that caused the hotfix migration.
-6. **MCP (optional)**: see below.
+6. **Your own change (2 minutes)**: create a work item in the same project, e.g.
+   *"Add orders.gift_note for gift messages"*. In **Import**, select **Append** (the default,
+   Replace, would replace the demo schema), paste this with `KEY-1` replaced by your work item's key,
+   and click **Import**:
+   ```sql
+   -- file: 006_gift_note.sql
+   -- KEY-1 shoppers can attach a gift message
+   -- owner: Checkout team
+   ALTER TABLE orders ADD COLUMN gift_note TEXT;
+   ```
+   Then **Explore & impact** → `orders.gift_note` → **Explain**: the history shows migration 006
+   linked to your work item, with *Checkout team* as owner. Choose *Make it NOT NULL* →
+   **Assess impact**: your open work item is flagged as a possible conflict.
+7. **MCP (optional)**: see below.
+
+On a fresh site, the people listed as owners are you, because Load demo creates its work items as
+you. Team owners such as *Payments team* come from the `-- owner:` comments in the migrations.
 
 If the Data Context page stays on a grey loading skeleton, the browser cannot reach Forge's app CDN
 (`*.cdn.prod.atlassian-dev.net`); some home-router DNS servers refuse those names. Switching Chrome to
