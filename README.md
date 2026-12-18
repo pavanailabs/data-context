@@ -29,13 +29,17 @@ as the calling user and is never copied into storage.
    **Explore & impact**: enter `payments.amount_cents`, choose *Change its type*, then **Assess impact**.
    Expect **MEDIUM**: the `daily_revenue` view reads the column, a past incident touched it and
    another work item is already changing it.
-4. Open the demo work item **"Drop legacy column customers.full_name"**. Under **Apps → Data impact**
-   the panel reads it as a *drop* and shows the impact. Try the item "Migrate payments.amount_cents
-   from integer to bigint" as well.
+4. Open the demo work item **"Drop legacy column customers.full_name"**. Click the apps icon next to
+   the title (*View app actions*) → **Data impact**: the panel reads it as a *drop* and shows the
+   impact. Try the item "Migrate payments.amount_cents from integer to bigint" as well.
 5. **Rovo**: open Rovo chat, switch the agent to **Data Steward** and ask
    *"Is it safe to change payments.amount_cents to bigint?"* or *"Why is orders.customer_id NOT NULL?"*.
    The second question surfaces the incident that caused the hotfix migration.
 6. **MCP (optional)**: see below.
+
+If the Data Context page stays on a grey loading skeleton, the browser cannot reach Forge's app CDN
+(`*.cdn.prod.atlassian-dev.net`); some home-router DNS servers refuse those names. Switching Chrome to
+secure DNS (Settings → Privacy and security → Security → Use secure DNS) fixes it.
 
 ### Connect an MCP client
 
