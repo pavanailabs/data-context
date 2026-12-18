@@ -19,8 +19,9 @@ as the calling user and is never copied into storage.
 
 ## Try it in 3 minutes (judges)
 
-1. **Install** the app with the installation link from the Devpost submission. Install it into Jira,
-   and into Confluence as well if you want documentation links in the answers.
+1. **Install** the app with the installation link from the Devpost submission. It installs into
+   Jira; connect Confluence as well (offered during install, or later in admin under
+   Connected apps → data-context → Connections) if you want documentation links in the answers.
 2. Open **Jira → Apps → Data Context → Import**. Pick a *software* project and click **Load demo**.
    This creates 7 demo work items (label `data-context-demo`), assigns them to you, closes the
    historical ones and imports five realistic e-commerce migrations whose comments reference them.
@@ -40,9 +41,8 @@ as the calling user and is never copied into storage.
 
 External MCP access is off by default, and turning it on is an admin decision:
 
-1. In **admin.atlassian.com → Apps → Sites → your site → Connected apps**, expand **data-context**
-   and, for each product it is installed in (Jira, and Confluence if installed), open
-   **View app details → Tools → Expose tools to MCP-compatible apps → Enable tools**.
+1. In **admin.atlassian.com → Apps → Sites → your site → Connected apps → data-context →
+   View app details**, go to **Tools → Expose tools to MCP-compatible apps** and click **Enable tools**.
 2. Add the server to your client. For Claude Code:
    ```bash
    claude mcp add --transport http data-context https://mcp.atlassian.com/forge/ff05f046-38d0-45e9-a777-640f2c5bb1cc
