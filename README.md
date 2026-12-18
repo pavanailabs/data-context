@@ -54,7 +54,11 @@ as the calling user and is never copied into storage.
    shows migration 006 linked to your work item. Then **Explore & impact** → `orders` + *Rename it* →
    **Assess impact**: three foreign keys now, including `gift_cards(order_id)`, and *Checkout team*
    is on the notify list.
-7. **MCP (optional)**: see below.
+7. **Confluence docs (optional)**: if Confluence is connected, create a page titled
+   *"Payments data model"* in any space, with a line such as
+   *"payments.amount_cents is an integer in minor units"*. Confluence search takes a minute or two to
+   index it. Then repeat step 3: the page is listed under **Docs**.
+8. **MCP (optional)**: see below.
 
 On a fresh site, the people listed as owners are you, because Load demo creates its work items as
 you. Team owners such as *Payments team* come from the `-- owner:` comments in the migrations.
