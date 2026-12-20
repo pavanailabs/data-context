@@ -1,0 +1,37 @@
+# Data Context CI connector for GitHub Actions.
+# Copy to .github/workflows/data-context.yml and copy send-migrations.sh into your repo (here: ci/).
+# Add two repository secrets: DATA_CONTEXT_URL and DATA_CONTEXT_TOKEN (from the app's Connect tab).
+# Name your branches with the Jira key, for example PLAT-123-bigint-amounts.
+name: data-context
+
+on:
+  pull_request:
+    paths: ['migrations/**']
+  push:
+    branches: [main]
+    paths: ['migrations/**']
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the script compares against origin/main
+
+      # On a pull request: attach the migration SQL to the Jira work item as a proposal.
+      - name: Propose migrations
+        if: github.event_name == 'pull_request'
+        env:
+          DATA_CONTEXT_URL: ${{ secrets.DATA_CONTEXT_URL }}
+          DATA_CONTEXT_TOKEN: ${{ secrets.DATA_CONTEXT_TOKEN }}
+          DATA_CONTEXT_TITLE: ${{ github.event.pull_request.title }}
+        run: ./ci/send-migrations.sh
+
+      # After the merge: append the migration to the catalog.
+      - name: Append merged migrations
+        if: github.event_name == 'push'
+        env:
+          DATA_CONTEXT_URL: ${{ secrets.DATA_CONTEXT_URL }}
+          DATA_CONTEXT_TOKEN: ${{ secrets.DATA_CONTEXT_TOKEN }}
+        run: ./ci/send-migrations.sh --merged

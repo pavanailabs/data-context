@@ -40,18 +40,26 @@ modules:
         - If an action returns candidates, ask the user which one they meant. If it returns an error about no schema,
           explain that an admin can import one from Apps → Data Context in Jira.
         - Always include work item keys and links, owners, and the recommended steps the actions return.
+        - To check a migration before code is committed, call Review Migration with the SQL. Lead with whether it
+          will run, then the blocking errors with their fixes, then the warnings, then who is affected.
+        - Call Propose Migration only when the user asks to propose or attach the migration to a work item.
+          Reviewing never attaches anything.
+        - Never call Sync Schema with mode replace unless the user explicitly asks to replace the whole schema.
         - Keep answers short and scannable: a one-line verdict, then bullets.
       conversationStarters:
         - What breaks if I drop customers.full_name?
         - Who owns payments.amount_cents and why was it added?
         - Which tables does this work item touch?
         - Is it safe to change payments.amount_cents to bigint?
+        - Review this migration before I commit it
       actions:
         - list-data-assets
         - explain-data-asset
         - assess-change-impact
         - find-assets-in-issue
         - sync-schema
+        - review-migration
+        - propose-migration
 
   # ---------------------------------------------------------------- MCP server
   # The same actions, exposed to external AI clients (Claude Code, Cursor, ...)
@@ -65,6 +73,8 @@ modules:
         - assess-change-impact
         - find-assets-in-issue
         - sync-schema
+        - review-migration
+        - propose-migration
 
   # ---------------------------------------------------------------- Actions
   action:
@@ -136,12 +146,87 @@ modules:
           title: Mode
           type: string
           required: false
-          description: '"append" (new migrations) or "replace" (whole schema). Defaults to replace.'
+          description: '"append" (new migrations) or "replace" (whole schema). Defaults to append when a schema exists.'
         source:
           title: Source
           type: string
           required: false
           description: Where the SQL came from, e.g. a repository path or migration file name.
+
+    - key: review-migration
+      name: Review Migration
+      function: fn-review
+      actionVerb: GET
+      description: "Check a migration before it is committed. Says whether it will run (for example Postgres refusing to retype a column that a view reads), lists blocking errors with fixes and warnings such as table locks, and shows who and what it affects. Changes nothing."
+      inputs:
+        sql:
+          title: SQL
+          type: string
+          required: true
+          description: The migration SQL to review, as it would be committed (one migration, with its statements in order).
+        issueKey:
+          title: Work item key
+          type: string
+          required: false
+          description: Jira work item key that this migration implements, such as PLAT-123. Defaults to the work item the user is viewing.
+        source:
+          title: Source
+          type: string
+          required: false
+          description: The migration file name, e.g. 006_payments_amount_bigint.sql.
+
+    - key: propose-migration
+      name: Propose Migration
+      function: fn-propose
+      actionVerb: CREATE
+      description: "Attach a migration to a Jira work item so reviewers see it, with its review, on the Data impact panel. Use only when the user asks to propose or attach it. It is not applied to the catalog until the migration merges."
+      inputs:
+        sql:
+          title: SQL
+          type: string
+          required: true
+          description: The migration SQL to attach, as it would be committed. Up to 200 KiB.
+        issueKey:
+          title: Work item key
+          type: string
+          required: false
+          description: Jira work item key to attach the migration to, such as PLAT-123. Defaults to the work item the user is viewing.
+        source:
+          title: Source
+          type: string
+          required: false
+          description: The migration file name, e.g. 006_payments_amount_bigint.sql.
+
+  # ---------------------------------------------------------------- CI connector
+  # Static web trigger: CI posts a merged or proposed migration with a bearer token. It can only
+  # answer with the fixed responses below, so no Jira data can leave Atlassian through it.
+  webtrigger:
+    - key: ci-webtrigger
+      function: fn-ci
+      urlFormat: v2
+      response:
+        type: static
+        outputs:
+          - key: accepted
+            statusCode: 202
+            contentType: application/json
+            body: '{"status":"accepted"}'
+          - key: bad-request
+            statusCode: 400
+            contentType: application/json
+            body: '{"status":"bad-request"}'
+          - key: unauthorized
+            statusCode: 401
+            contentType: application/json
+            body: '{"status":"unauthorized"}'
+          - key: too-large
+            statusCode: 413
+            contentType: application/json
+            body: '{"status":"too-large"}'
+          - key: error
+            statusCode: 500
+            contentType: application/json
+            body: '{"status":"error"}'
 
   # ---------------------------------------------------------------- Jira UI
   jira:globalPage:
@@ -185,6 +270,12 @@ modules:
       handler: actions.findAssetsInIssue
     - key: fn-sync
       handler: actions.syncSchema
+    - key: fn-review
+      handler: actions.reviewMigration
+    - key: fn-propose
+      handler: actions.proposeMigration
+    - key: fn-ci
+      handler: ci.handler
     - key: fn-resolver
       handler: resolvers.handler
 

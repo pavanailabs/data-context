@@ -7,7 +7,7 @@
  * Jira work item, `payload.context.jira.issueKey` identifies it.
  * Return values are JSON the agent reads and summarises.
  */
-const { importSql, requireCatalog } = require('./service');
+const { importSql, requireCatalog, reviewSql, proposeMigration } = require('./service');
 const { explainAsset, assessImpact, listAssets, findAssetsInText, quickSummary } = require('./analysis');
 const { getIssue, runAs } = require('./atlassian');
 
@@ -26,7 +26,26 @@ const safe = (name, fn) => async (payload, context) => {
   }
 };
 
-exports.syncSchema = safe('sync-schema', async (p, ctx) => importSql({ sql: p.sql, mode: p.mode, source: p.source }));
+// mode defaults to "append" when a schema already exists (see importSql).
+exports.syncSchema = safe('sync-schema', async (p) => importSql({ sql: p.sql, mode: p.mode, source: p.source }));
+
+/** The work item the user is viewing is the default target for review and propose. */
+const issueKeyOf = (p) => String(p.issueKey || p.context?.jira?.issueKey || '').trim().toUpperCase();
+
+exports.reviewMigration = safe('review-migration', async (p) => reviewSql({ sql: p.sql, issueKey: issueKeyOf(p) || undefined, source: p.source }));
+
+exports.proposeMigration = safe('propose-migration', async (p) => {
+  const issueKey = issueKeyOf(p);
+  if (!issueKey) return { error: 'Give the Jira work item key to attach the migration to, e.g. PLAT-123, or run this from the work item.' };
+  const result = await proposeMigration({ issueKey, sql: p.sql, source: p.source, via: 'agent' });
+  if (result.error) return { error: result.error };
+  return {
+    issueKey: result.issueKey,
+    stored: result.stored,
+    review: result.review,
+    next: `Reviewers can now see this migration, with its review, on the Data impact panel of ${result.issueKey}; when it merges, the CI connector appends it to the catalog.`,
+  };
+});
 
 exports.listDataAssets = safe('list-data-assets', async (p) => listAssets(await requireCatalog(), p.filter));
 

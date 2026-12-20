@@ -5,9 +5,13 @@
  * fixed-size string chunks: `catalog:meta` holds the chunk count and a summary,
  * `catalog:chunk:<n>` hold the data. Each installation has its own storage.
  */
+const crypto = require('node:crypto');
 const { kvs } = require('@forge/kvs');
 
 const CHUNK = 200 * 1024;
+// A proposal holds one migration (a few statements). 200 KiB of SQL plus its small JSON
+// wrapper stays well inside the ~240 KiB KVS value limit.
+const MAX_PROPOSAL_SQL = 200 * 1024;
 
 async function saveCatalog(catalog) {
   const json = JSON.stringify(catalog);
@@ -47,4 +51,68 @@ async function clearCatalog() {
   await kvs.delete('catalog:meta');
 }
 
-module.exports = { saveCatalog, loadCatalog, clearCatalog };
+/* ------------------------------------------------------------------ */
+/* Proposals: a migration attached to one Jira work item               */
+/* ------------------------------------------------------------------ */
+
+const proposalKey = (issueKey) => `proposal:${String(issueKey).toUpperCase()}`;
+const sqlBytes = (sql) => Buffer.byteLength(String(sql || ''), 'utf8');
+
+/** @returns {Promise<{issueKey,sql,source,via,at}|null>} */
+async function getProposal(issueKey) {
+  return (await kvs.get(proposalKey(issueKey))) || null;
+}
+
+/**
+ * Store a proposal. Only the five fields below are kept, so a caller can never smuggle
+ * extra data (such as a computed review, which must be recomputed per viewer) into storage.
+ */
+async function setProposal(proposal) {
+  if (sqlBytes(proposal.sql) > MAX_PROPOSAL_SQL) {
+    const err = new Error(`The migration is too large to attach (${Math.round(sqlBytes(proposal.sql) / 1024)} KiB; the limit is ${MAX_PROPOSAL_SQL / 1024} KiB).`);
+    err.code = 'TOO_LARGE';
+    throw err;
+  }
+  const { issueKey, sql, source, via, at } = proposal;
+  const stored = { issueKey: String(issueKey).toUpperCase(), sql: String(sql), source: source || null, via: via || null, at };
+  await kvs.set(proposalKey(issueKey), stored);
+  return stored;
+}
+
+async function deleteProposal(issueKey) {
+  await kvs.delete(proposalKey(issueKey));
+}
+
+/* ------------------------------------------------------------------ */
+/* CI connector: token hash and last push                              */
+/* ------------------------------------------------------------------ */
+
+/** SHA-256 (hex) of a CI token. Only the hash is ever stored. */
+const hashToken = (token) => crypto.createHash('sha256').update(String(token), 'utf8').digest('hex');
+
+// Secret storage (kvs 2.x): values written with setSecret can only be read back by the app.
+async function setCiTokenHash(hash) {
+  await kvs.setSecret('ci:tokenHash', hash);
+}
+
+async function getCiTokenHash() {
+  return (await kvs.getSecret('ci:tokenHash')) || null;
+}
+
+/**
+ * Record the outcome of the latest CI push. Deliberately a fixed set of fields: no SQL, no
+ * branch name, no PR title (those can carry confidential text).
+ */
+async function setLastPush({ at, mode, files, status }) {
+  await kvs.set('ci:lastPush', { at, mode: mode || null, files: Number(files) || 0, status });
+}
+
+async function getLastPush() {
+  return (await kvs.get('ci:lastPush')) || null;
+}
+
+module.exports = {
+  saveCatalog, loadCatalog, clearCatalog,
+  getProposal, setProposal, deleteProposal, MAX_PROPOSAL_SQL,
+  hashToken, setCiTokenHash, getCiTokenHash, setLastPush, getLastPush,
+};

@@ -1,144 +1,233 @@
 # Data Context
 
-**Who owns this table or column, why did it change, and what breaks if I change it?**
+**Who owns this table or column, why did it change, and what breaks if I change it? Data Context
+answers from your migrations and your Jira work items, and reviews the next migration before it merges.**
 
-Data Context is a Forge app for Jira (and optionally Confluence). It reads your database schema and
-migrations, connects every table, view and column to the Jira work items and Confluence pages that
-explain it, and answers those three questions:
-
-- in a **Jira global page** (browse the catalog, explore an asset, assess a change, import SQL),
-- in a **work item panel**, so a ticket like "Drop customers.full_name" shows its impact before anyone starts,
-- through a **Rovo agent**, "Data Steward", and
-- through an **MCP server**, so Claude Code, Cursor and other AI clients get the same answers while
-  someone writes the migration.
-
-No external services and no egress: the app runs on Atlassian. Jira and Confluence data is read live
-as the calling user and is never copied into storage.
+A Forge app for Jira (Confluence optional). Runs on Atlassian, no egress. MIT licensed.
 
 ---
 
-## Try it in 3 minutes (judges)
+## What it does
 
-1. **Install** the app with the installation link from the Devpost submission. It installs into
-   Jira; connect Confluence as well (offered during install, or later in admin under
-   Connected apps → data-context → Connections) if you want documentation links in the answers.
-2. Open **Jira → Apps → Data Context → Import**. Pick a *software* project and click **Load demo**.
-   This creates 7 demo work items (label `data-context-demo`), assigns them to you, closes the
-   historical ones and imports five realistic e-commerce migrations whose comments reference them.
-3. **Catalog** tab: 5 tables and a materialized view, with owners.
-   **Explore & impact**: enter `payments.amount_cents`, choose *Change its type*, then **Assess impact**.
-   Expect **MEDIUM**: the `daily_revenue` view reads the column, a past incident touched it and
-   another work item is already changing it.
-4. Open the demo work item **"Drop legacy column customers.full_name"**. Click the apps icon next to
-   the title (*View app actions*) → **Data impact**: the panel reads it as a *drop* and shows the
-   impact. Try the item "Migrate payments.amount_cents from integer to bigint" as well.
-5. **Rovo**: open Rovo chat, switch the agent to **Data Steward** and ask
-   *"Is it safe to change payments.amount_cents to bigint?"* or *"Why is orders.customer_id NOT NULL?"*.
-   The second question surfaces the incident that caused the hotfix migration.
-6. **Your own change (2 minutes)**: create a work item in the same project, e.g.
-   *"Add a gift_cards table so shoppers can pay with gift cards"*. In **Import**, select **Append**
-   (the default, Replace, would replace the demo schema), paste this with `KEY-1` replaced by your
-   work item's key, and click **Import**:
+Data Context parses your SQL migrations (Postgres and MySQL) into a catalog of tables, views and
+columns, and links each change to the Jira work item named in its comments.
+
+- **Owner, why and what breaks.** Owners come from `-- owner:` comments and from who did the work.
+  The history of every column names the migration and the work item behind each change. The impact
+  check lists foreign keys, views, open work, past incidents and the people to notify.
+- **Migration review before merge.** Paste or send a migration and get a verdict that says first
+  whether it will run, then the impact. Postgres failures such as `ALTER TYPE` on a column that a view
+  reads are caught as blocking errors, each with a fix.
+- **Proposals on the ticket.** A reviewed migration is attached to its Jira work item. The panel on
+  the ticket shows the SQL and its review, computed for whoever is looking.
+- **CI keeps the catalog current.** A small script sends migrations from GitHub Actions or Bitbucket
+  Pipelines: proposals on pull requests, appends on merge. The Jira key comes from the branch name.
+- **Stale-doc flags.** A Confluence page last edited before a later change to the asset is marked
+  "may be out of date", with the reason.
+
+You get these answers on the Data Context page in Jira, in a **Data impact** panel on work items,
+from the **Data Steward** Rovo agent, and in AI editors through an MCP server.
+
+---
+
+## Try it (judges, about 5 minutes)
+
+Every expected result below is marked `[[VERIFY]]` until it has been checked against the production deploy.
+
+1. **Install** the app with the installation link from the Devpost submission. It installs into Jira.
+   Connect Confluence as well (offered during install, or later in admin under Connected apps →
+   data-context → Connections) if you want documentation links in the answers.
+2. **Load demo.** Open **Jira → Apps → Data Context → Import**, pick a *software* project and click
+   **Load demo**. It creates demo work items (label `data-context-demo`), assigns them to you, closes
+   the historical ones, imports realistic e-commerce migrations whose comments reference them, and
+   attaches a proposed migration to the item *"Migrate payments.amount_cents from integer to bigint"*.
+   [[VERIFY: number of work items and migrations created]]
+3. **Catalog** tab: the tables and the materialized view, with owners.
+   [[VERIFY: 5 tables and 1 materialized view]]
+4. **Explore & impact**: enter `orders`, choose *Rename it*, then **Assess impact**.
+   [[VERIFY: risk level, number of foreign keys, daily_revenue listed, breakdown shown]]
+5. Open the demo work item **"Migrate payments.amount_cents from integer to bigint"**. Click the apps
+   icon next to the title (*View app actions*) → **Data impact**. The panel shows the proposed migration
+   and its review: the plain `ALTER … TYPE bigint` is a blocking error, because the materialized view
+   `daily_revenue` reads the column and Postgres refuses to change it.
+   [[VERIFY: panel text, verdict headline, error wording, impact level]]
+6. **Review & import the fix.** In **Import**, paste the fixed migration below, with `KEY-1` replaced by
+   the key of that work item. Click **Review**: no errors. Then choose **Append** (the default,
+   Replace, would replace the demo schema) and import.
+   [[VERIFY: button names, review shows no errors, remaining warnings if any, import result]]
    ```sql
-   -- file: 006_gift_cards.sql
-   -- KEY-1 shoppers can pay with gift cards
-   -- owner: Checkout team
-   CREATE TABLE gift_cards (
-     id            BIGINT PRIMARY KEY,
-     order_id      BIGINT REFERENCES orders(id),
-     code          VARCHAR(32) NOT NULL UNIQUE,
-     balance_cents INTEGER NOT NULL
-   );
-   ```
-   **Catalog** → `gift_cards` → **Explore** → **Explain**: owner *Checkout team*, and the history
-   shows migration 006 linked to your work item. Then **Explore & impact** → `orders` + *Rename it* →
-   **Assess impact**: three foreign keys now, including `gift_cards(order_id)`, and *Checkout team*
-   is on the notify list.
-7. **Confluence docs (optional)**: if Confluence is connected, create a page titled
-   *"Payments data model"* in any space, with a line such as
-   *"payments.amount_cents is an integer in minor units"*. Confluence search takes a minute or two to
-   index it. Then repeat step 3: the page is listed under **Docs**.
-8. **MCP (optional)**: see below.
+   -- file: 006_payments_amount_bigint.sql
+   -- KEY-1 daily_revenue reads amount_cents, and Postgres refuses ALTER TYPE while it exists
+   DROP MATERIALIZED VIEW daily_revenue;
 
-On a fresh site, the people listed as owners are you, because Load demo creates its work items as
-you. Team owners such as *Payments team* come from the `-- owner:` comments in the migrations.
+   -- KEY-1 large B2B invoices overflow 32-bit integers
+   ALTER TABLE payments ALTER COLUMN amount_cents TYPE BIGINT;
+
+   -- KEY-1 recreate the revenue view (CREATE populates it)
+   CREATE MATERIALIZED VIEW daily_revenue AS
+     SELECT date_trunc('day', o.created_at) AS day,
+            sum(p.amount_cents) AS revenue_cents
+     FROM orders o
+     JOIN payments p ON p.order_id = o.id
+     WHERE p.status = 'captured'
+     GROUP BY 1;
+   ```
+7. **Catalog** → `payments.amount_cents` → **Explain**: the history now shows migration 006 linked to
+   your work item. [[VERIFY: history entry text and work item link]]
+8. **Confluence docs (optional, needs Confluence connected).** Create a page titled
+   *"Payments data model"* in any space, with a line such as *"payments.amount_cents is an integer in
+   minor units"*. Confluence search takes a minute or two to index it. Then run **Explore & impact** for
+   `payments.amount_cents` with *Change its type*: the page is listed under **Docs**. A page edited
+   before migration 006 was appended is flagged as possibly out of date, so create it before step 6
+   if you want to see the flag. [[VERIFY: page listed under Docs; stale flag text]]
+9. **CI connector (optional, Jira admin).** Open the **Connect** tab, create a token and copy the
+   URL, then send a proposal:
+   ```bash
+   curl -i -X POST "$DATA_CONTEXT_URL" \
+     -H "Authorization: Bearer $DATA_CONTEXT_TOKEN" \
+     -H "Content-Type: application/json" \
+     -d '{"mode":"propose","branch":"KEY-1-demo","files":[{"name":"007_demo.sql","sql":"-- KEY-1 demo\nALTER TABLE refunds ALTER COLUMN amount_cents TYPE BIGINT;\n"}]}'
+   ```
+   Use your work item's key for `KEY-1`. [[VERIFY: HTTP 202; the proposal appears on that work item's
+   panel; a wrong token returns 401]]
+10. **MCP (optional).** Enable the tools and add the server (see below), then ask *"Use data-context:
+    what breaks if I rename orders?"* or paste a migration and ask it to review it.
+    [[VERIFY: assistant answer matches step 4]]
+
+On a fresh site, the people listed as owners are you, because Load demo creates its work items as you.
+Team owners such as *Payments team* come from the `-- owner:` comments in the migrations.
 
 If the Data Context page stays on a grey loading skeleton, the browser cannot reach Forge's app CDN
 (`*.cdn.prod.atlassian-dev.net`); some home-router DNS servers refuse those names. Switching Chrome to
 secure DNS (Settings → Privacy and security → Security → Use secure DNS) fixes it.
-
-### Connect an MCP client
-
-External MCP access is off by default, and turning it on is an admin decision:
-
-1. In **admin.atlassian.com → Apps → Sites → your site → Connected apps → data-context →
-   View app details**, scroll down the Details page to **Tools → Expose tools to MCP-compatible apps** and click **Enable tools**.
-2. Add the server to your client. For Claude Code:
-   ```bash
-   claude mcp add --transport http data-context https://mcp.atlassian.com/forge/ff05f046-38d0-45e9-a777-640f2c5bb1cc
-   ```
-   Then run `/mcp` in Claude Code, sign in and pick your site.
-3. Ask, for example: *"Use data-context to check what breaks if I rename orders to purchases"*, or
-   paste a migration and ask it to `sync-schema` in `append` mode.
-
-| Tool | What it returns |
-|---|---|
-| `list-data-assets` | Tables and views, with owners, columns and what references them (optional filter) |
-| `explain-data-asset` | Definition, owners, migration history with the work item behind each change, FKs, views, indexes, open work, past incidents and docs |
-| `assess-change-impact` | Risk level (LOW / MEDIUM / HIGH) with reasons, dependents, conflicting open work, past incidents, people to notify and recommended migration steps |
-| `find-assets-in-issue` | The tables and columns a Jira work item mentions, each with its impact |
-| `sync-schema` | Imports DDL or migrations: `append` for new migrations (any user) or `replace` for the whole schema (Jira admins only) |
 
 ---
 
 ## How it works
 
 ```
- SQL (DDL / migrations)          Jira work items             Confluence pages
-          │                          (live, as user)            (live, as user)
-          ▼                                 │                          │
-  tolerant parser ──► catalog (Forge KVS) ──┼──► analysis ◄────────────┘
-  tables, columns, FKs, views,              │     • owners (declared + who did the work)
-  indexes, history with issue keys          │     • why it changed (migration → work item)
-                                            │     • dependents (FKs, views, indexes)
-                                            │     • open work and past incidents
-                                            ▼     • risk score with reasons and steps
-           Global page · Work item panel · Rovo agent · MCP server
+ SQL migrations              Jira work items              Confluence pages
+      │                      (live, as the user)          (live, as the user)
+      ▼                             │                            │
+ tolerant parser ──► catalog (Forge KVS)                         │
+ tables, views, columns,            │                            │
+ FKs, indexes, history              ▼                            │
+      ▲                  analysis ◄─────────────────────────────┘
+      │                  owners · why · dependents · risk breakdown · review rules
+      │                             │
+ CI web trigger                     ▼
+ (propose / append)      Global page · Work item panel · Rovo agent · MCP server
 ```
 
-- **Parser** (`src/schema/parser.js`) handles Postgres and MySQL DDL and migrations: CREATE, ALTER
-  (add, drop, rename, change type, constraints), CREATE INDEX, views and materialized views,
-  COMMENT ON, and MySQL `CHANGE`/`MODIFY`/`RENAME TABLE`. It copes with quoted identifiers,
-  `$$` bodies and comments. Statements it doesn't understand are counted and skipped, never fatal.
-  Leading comments carry the context: Jira keys (`-- PAY-12`), `-- owner: Payments team`,
-  `-- file: 004_payments.sql`, `-- author:`.
-- **History**: every change records the migration file and the work items named in its comments, so
-  "why is this column NOT NULL?" resolves to the incident that caused it.
-- **Linking**: work items are found from the keys in migrations plus a JQL text search, then
-  filtered precisely: a qualified `table.column` mention, or a distinctive column name next to its
-  table. Confluence pages must contain the exact name in the title or excerpt, and plain words also need a schema word
-  such as "table" or "column", so a page about the refunds policy doesn't count as documentation for the `refunds` table.
-- **Risk** is additive and explained: inbound foreign keys and dependent views (weighted by change
-  kind), primary keys, irreversibility of drops, NOT NULL on nullable columns, past incidents (capped)
-  and open conflicting work (capped). HIGH ≥ 7, MEDIUM ≥ 3.
-- **The agent and the MCP server share the same five actions** (`src/actions.js`), so a developer in
-  their editor and a PM in Jira get the same answer.
+- **Parser** (`src/schema/parser.js`) reads Postgres and MySQL DDL and migrations into a catalog kept
+  in Forge storage. Statements it doesn't understand are counted and skipped, never fatal. Comments
+  above a statement carry the context: Jira keys (`-- PAY-12 reason`), `-- owner: Payments team`,
+  `-- file: 004_payments.sql`.
+- **Jira and Confluence are read live, as the user** (`asUser`), and are not copied into storage.
+  Work items are found from the keys in migrations plus a text search, then filtered by qualified
+  name (`table.column`). Confluence pages need the exact name in the title or excerpt.
+- **Risk is scored with an explained breakdown.** Each factor adds points with a reason (foreign
+  keys, dependent views, primary keys, irreversible drops, NOT NULL, past incidents, open work), and
+  the points add up to the score. Second-order effects are listed too, such as views that read an affected
+  view, and same-named columns in related tables that keep the old type.
+  [[VERIFY: thresholds and levels after the rename and drop rule changes]]
+- **Review rules** (`review-migration`) check a whole migration against the catalog, per dialect:
+  - Postgres refuses `ALTER COLUMN … TYPE` while a view reads the column (error; drop, alter, recreate).
+  - `DROP COLUMN` or `DROP TABLE` that a view or foreign key depends on fails without `CASCADE`, and
+    `CASCADE` drops the dependent silently.
+  - `ADD COLUMN … NOT NULL` without a default fails on a table that has rows.
+  - Warnings for table rewrites and locks: type changes, `SET NOT NULL`, volatile defaults,
+    `CREATE INDEX` without `CONCURRENTLY`, foreign keys added without `NOT VALID`, MySQL
+    `MODIFY` and `CHANGE`.
+  - Renames: views and foreign keys follow in Postgres, but every query, model and report using the
+    old name breaks.
+- **One set of actions** (`src/actions.js`) backs the Rovo agent and the MCP server, so a developer
+  in an editor and a PM in Jira get the same answer.
 
-### Security and privacy
+---
 
-- Jira and Confluence are read **as the calling user** (`asUser`), so people only see what they
-  already can.
-- Calls from external MCP clients sometimes arrive before the user has granted the app consent.
-  Only *reads* then fall back to the app identity, and every work item read that way is checked
-  against **the calling user's own Browse permission** (`POST /rest/api/3/permissions/check`) before
-  it is returned. If the check fails, nothing is returned. Writes never fall back, and Confluence
-  results are dropped rather than read with the app identity.
-- Replacing the whole schema requires a Jira administrator. Admin status is always checked for the
-  calling user, never for the app.
-- Stored data is limited to the parsed schema catalog, in Forge storage. No account IDs, work item
-  contents or page contents are stored. The app has no egress.
+## CI connector
 
-Scopes: `read:jira-work`, `write:jira-work` (demo loader only), `search:confluence`, `storage:app`.
+Merged migrations should update the catalog without anyone pasting SQL. The connector is a Forge
+**web trigger** that accepts SQL from your pipeline.
+
+1. A Jira admin opens **Data Context → Connect** and creates a token. The token is shown once.
+   The app stores only its SHA-256 hash. The tab also shows the trigger URL and the time, mode, file
+   count and status of the last push. [[VERIFY: tab layout and button names]]
+2. Store the URL and token as pipeline secrets named `DATA_CONTEXT_URL` and `DATA_CONTEXT_TOKEN`.
+3. Copy [`ci/send-migrations.sh`](ci/send-migrations.sh) into your repository. It needs bash, git,
+   python3 and curl.
+   ```bash
+   ci/send-migrations.sh                 # propose: migration files changed against origin/main
+   ci/send-migrations.sh --merged        # append: after the merge
+   ci/send-migrations.sh --base main     # compare against another ref
+   ci/send-migrations.sh migrations/007_new.sql   # or name the files yourself
+   ```
+   It sends `{mode, files, branch, title}`. It finds the Jira key in the branch name (from
+   `GITHUB_HEAD_REF`, `BITBUCKET_BRANCH` or git), else in the title (`DATA_CONTEXT_TITLE`, else the last
+   commit subject, which on a merge names the branch or pull request). Settings:
+   `DATA_CONTEXT_GLOB` (default `migrations/*.sql`) and `DATA_CONTEXT_ISSUE_KEY`.
+   It prints one line per outcome (accepted, rejected, unauthorized, too large, error) and exits non-zero on failure.
+4. Add a pipeline. Ready-made examples:
+   [`ci/github-actions.yml`](ci/github-actions.yml) and
+   [`ci/bitbucket-pipelines.yml`](ci/bitbucket-pipelines.yml). Both propose on pull requests and
+   append on merge to the main branch.
+
+A proposal is stored on the work item and shows in its panel. An append updates the catalog and
+clears the proposal. A web trigger can only return fixed responses (202, 400, 401, 413, 500), so
+the pipeline never receives Jira data.
+
+---
+
+## MCP and the open-source skill
+
+External MCP access is off by default, and turning it on is an admin decision:
+
+1. In **admin.atlassian.com → Apps → Sites → your site → Connected apps → data-context →
+   View app details**, scroll to **Tools → Expose tools to MCP-compatible apps** and click **Enable tools**.
+2. Add the server to your client. For Claude Code:
+   ```bash
+   claude mcp add --transport http data-context https://mcp.atlassian.com/forge/ff05f046-38d0-45e9-a777-640f2c5bb1cc
+   ```
+   Then run `/mcp`, sign in and pick your site. Any MCP client that supports HTTP servers works.
+
+| Tool | What it does |
+|---|---|
+| `list-data-assets` | Tables and views with owners, columns and what references them (optional filter) |
+| `explain-data-asset` | Definition, owners, history with the work item behind each change, dependents, open work, incidents, docs |
+| `assess-change-impact` | Risk level with a breakdown, dependents, conflicting work, incidents, people to notify, recommended steps |
+| `find-assets-in-issue` | The tables and columns a work item mentions, each with its impact |
+| `review-migration` | Reviews migration SQL before it runs: will it run, what is the impact, what to fix. Changes nothing |
+| `propose-migration` | Attaches reviewed SQL to a work item as a proposal |
+| `sync-schema` | Imports DDL or migrations: `append` for new migrations, `replace` for a whole schema (Jira admins only) |
+
+The [`skills/data-context`](skills/data-context/SKILL.md) folder is an open-source Agent Skill (a
+`SKILL.md` file, MIT licensed). It tells an AI editor to explain and assess before writing a migration,
+to follow the comment conventions, to review until there are no errors, to propose when you agree,
+and never to replace the whole schema. Copy the folder into your editor's skills directory, for
+example `~/.claude/skills/` for Claude Code.
+
+---
+
+## Security & privacy
+
+- **Runs on Atlassian.** The manifest declares no egress, so no data leaves Atlassian. The developer
+  has no access to your site's data. See [PRIVACY.md](PRIVACY.md).
+- **Reads run as the user** (`asUser`), so people see only what they can already see. When a call from
+  an external MCP client arrives before the user has granted consent, only reads fall back to the app
+  identity, after a check of the calling user's own Browse permission that fails closed. Writes never fall back.
+  Confluence results are dropped rather than read with the app identity.
+- **Proposals** check that the calling user can see the work item. The stored proposal holds the SQL
+  only; the review is recomputed for each viewer with their own permissions.
+- **Replacing the whole schema needs a Jira admin**, checked for the calling user. A non-admin append
+  that would remove an existing table or view, or change an owner, is refused. The CI connector and
+  the demo loader are exempt.
+- **The CI web trigger has static responses.** It returns one of five fixed texts, so no data leaves
+  through it. Its token is stored only as a SHA-256 hash.
+- Stored data: the schema catalog, proposals and the connector's last-push record, all in Forge
+  storage. No account IDs, work item contents or page contents.
+
+Scopes are listed in `manifest.yml`. [[VERIFY: scopes unchanged: read:jira-work, write:jira-work, search:confluence, storage:app]]
 
 ---
 
@@ -146,37 +235,43 @@ Scopes: `read:jira-work`, `write:jira-work` (demo loader only), `search:confluen
 
 ```bash
 npm install
-npm test              # parser, analysis and permission tests (node:test, no extra deps)
+npm test              # parser, analysis, service and CI tests (node:test, no extra deps)
 forge lint
 forge deploy -e development
 forge install --site <your-site>.atlassian.net --product jira
 ```
 
-Project layout:
-
 | Path | Purpose |
 |---|---|
-| `manifest.yml` | Rovo agent, MCP server, 5 actions, Jira global page, issue panel and issue context |
+| `manifest.yml` | Rovo agent, MCP server, actions, web trigger, Jira global page, issue panel and issue context |
 | `src/schema/parser.js` | Tolerant SQL DDL / migration parser that builds the catalog |
 | `src/schema/sample.js` | Demo work items and migrations used by **Load demo** |
-| `src/analysis.js` | Asset resolution, linking, owners, history, dependencies, risk |
+| `src/analysis.js` | Asset resolution, linking, owners, history, dependencies, risk, migration review |
 | `src/atlassian.js` | Jira and Confluence REST helpers (asUser, permission-checked fallback) |
-| `src/service.js` | Import and demo use-cases with permission checks |
+| `src/service.js` | Import, proposal and demo use-cases with permission checks |
 | `src/actions.js` | Rovo / MCP action handlers |
+| `src/ci.js` | CI web trigger |
 | `src/resolvers.js` | Backend for the UI |
 | `src/frontend/` | UI Kit global page and issue panel |
+| `skills/data-context/` | Open-source Agent Skill |
+| `ci/` | CI script and pipeline examples |
 | `test/` | `npm test` |
 
 ### Feeding it your real schema
 
 Paste a `pg_dump --schema-only` or `mysqldump --no-data` output, or your migration files in order,
-into **Import**. To keep it current, call `sync-schema` in `append` mode from CI or from your AI
-client whenever a migration is merged. Put the Jira key and owner in the migration's leading
-comment:
+into **Import**. Keep it current with the CI connector above. Put the Jira key and owner in the comments
+directly above each statement:
 
 ```sql
+-- file: 004_payments.sql
 -- PAY-231 Store card payments separately
 -- owner: Payments team
--- file: 004_payments.sql
 CREATE TABLE payments (...);
 ```
+
+---
+
+## License
+
+MIT. See [LICENSE](LICENSE).

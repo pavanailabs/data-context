@@ -1,0 +1,26 @@
+# Data Context CI connector for Bitbucket Pipelines.
+# Merge into your bitbucket-pipelines.yml and copy send-migrations.sh into your repo (here: ci/).
+# Add two repository variables (secured): DATA_CONTEXT_URL and DATA_CONTEXT_TOKEN (from the app's Connect tab).
+# Name your branches with the Jira key, for example feature/PLAT-123-bigint-amounts.
+image: atlassian/default-image:4
+
+clone:
+  depth: full   # the script compares against origin/main
+
+pipelines:
+  # On a pull request: attach the migration SQL to the Jira work item as a proposal.
+  pull-requests:
+    '**':
+      - step:
+          name: Propose migrations to Data Context
+          script:
+            - git fetch origin main:refs/remotes/origin/main
+            - ./ci/send-migrations.sh
+
+  # After the merge: append the migration to the catalog.
+  branches:
+    main:
+      - step:
+          name: Append merged migrations to Data Context
+          script:
+            - ./ci/send-migrations.sh --merged

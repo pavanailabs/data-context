@@ -141,9 +141,46 @@ ALTER TABLE orders ALTER COLUMN customer_id SET NOT NULL;
 CREATE INDEX CONCURRENTLY idx_payments_order ON payments (order_id);
 `;
 
+/**
+ * The proposal the demo attaches to "Migrate payments.amount_cents from integer to bigint".
+ * It is the naive version on purpose: Postgres refuses it while the materialized view
+ * daily_revenue reads the column, so the panel shows the review catching a real failure.
+ */
+const DEMO_PROPOSAL_REF = 'inflight-amount';
+const DEMO_PROPOSAL_SQL = `-- file: 006_payments_amount_bigint.sql
+-- {{ISSUE:inflight-amount}} large B2B invoices overflow 32-bit integers
+ALTER TABLE payments ALTER COLUMN amount_cents TYPE BIGINT;
+`;
+
+/** The corrected version of the proposal above (drop the view, alter, recreate it). It reviews with no errors. */
+const DEMO_FIXED_PROPOSAL_SQL = `-- file: 006_payments_amount_bigint.sql
+-- {{ISSUE:inflight-amount}} daily_revenue reads amount_cents, and Postgres refuses ALTER TYPE while it exists
+DROP MATERIALIZED VIEW daily_revenue;
+
+-- {{ISSUE:inflight-amount}} large B2B invoices overflow 32-bit integers
+ALTER TABLE payments ALTER COLUMN amount_cents TYPE BIGINT;
+
+-- {{ISSUE:inflight-amount}} recreate the revenue view (CREATE populates it)
+CREATE MATERIALIZED VIEW daily_revenue AS
+  SELECT date_trunc('day', o.created_at) AS day,
+         sum(p.amount_cents) AS revenue_cents
+  FROM orders o
+  JOIN payments p ON p.order_id = o.id
+  WHERE p.status = 'captured'
+  GROUP BY 1;
+`;
+
 /** Replace {{ISSUE:ref}} placeholders with real issue keys (or drop them if missing). */
-function renderMigrations(keyByRef) {
-  return DEMO_MIGRATIONS.replace(/\{\{ISSUE:([\w-]+)\}\}/g, (_, ref) => keyByRef[ref] || '');
+function render(template, keyByRef) {
+  return template.replace(/\{\{ISSUE:([\w-]+)\}\}/g, (_, ref) => keyByRef[ref] || '');
 }
 
-module.exports = { DEMO_ISSUES, DEMO_MIGRATIONS, renderMigrations };
+function renderMigrations(keyByRef) {
+  return render(DEMO_MIGRATIONS, keyByRef);
+}
+
+function renderProposal(keyByRef, template = DEMO_PROPOSAL_SQL) {
+  return render(template, keyByRef);
+}
+
+module.exports = { DEMO_ISSUES, DEMO_MIGRATIONS, DEMO_PROPOSAL_REF, DEMO_PROPOSAL_SQL, DEMO_FIXED_PROPOSAL_SQL, renderMigrations, renderProposal };

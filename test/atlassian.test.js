@@ -8,10 +8,11 @@ const json = (status, body) => ({ ok: status < 300, status, json: async () => bo
 const issue = (id, key) => ({ id: String(id), key, fields: { summary: key, status: { statusCategory: { key: 'new' } }, issuetype: { name: 'Story' } } });
 
 let permissionCheck; // (body) => response
+let userJira; // (path) => response (or a throw) for asUser().requestJira
 let calls;
 const fakeApi = {
   route: (strings, ...vals) => strings.reduce((out, s, i) => out + s + (i < vals.length ? vals[i] : ''), ''),
-  asUser: () => ({ requestJira: async (path) => { calls.push(['user', path]); return json(401, {}); }, requestConfluence: async () => json(401, {}) }),
+  asUser: () => ({ requestJira: async (path) => { calls.push(['user', path]); return userJira(path); }, requestConfluence: async () => json(401, {}) }),
   asApp: () => ({
     requestJira: async (path, init) => {
       calls.push(['app', path]);
@@ -32,6 +33,7 @@ const J = require('../src/atlassian');
 
 test.beforeEach(() => {
   calls = [];
+  userJira = () => json(401, {});
   permissionCheck = (body) => json(200, { projectPermissions: [{ permission: 'BROWSE_PROJECTS', issues: [1, 3], projects: [] }], globalPermissions: [] });
 });
 
@@ -66,4 +68,27 @@ test('writes and Confluence reads never fall back to the app identity', async ()
   await assert.rejects(J.runAs('acc-1', () => J.assignIssue('KAN-1', 'acc-1')), /401/);
   assert.equal(await J.runAs('acc-1', () => J.searchPages('text ~ "x"')), null);
   assert.ok(!calls.some(([who, path]) => who === 'app' && path.includes('/assignee')));
+});
+
+test('canUserSeeIssue is true only when the user\'s own request succeeds', async () => {
+  userJira = () => json(200, { key: 'KAN-1' });
+  assert.equal(await J.runAs('acc-1', () => J.canUserSeeIssue('kan-1')), true);
+  assert.ok(calls.some(([who, path]) => who === 'user' && path.startsWith('/rest/api/3/issue/KAN-1?')), 'the key is upper-cased in the request');
+});
+
+test('canUserSeeIssue is false for 401, 403, 404 and network errors, and never uses the app identity', async () => {
+  for (const status of [401, 403, 404]) {
+    userJira = () => json(status, {});
+    assert.equal(await J.runAs('acc-1', () => J.canUserSeeIssue('KAN-1')), false, `status ${status}`);
+  }
+  userJira = () => { throw new Error('network down'); };
+  assert.equal(await J.runAs('acc-1', () => J.canUserSeeIssue('KAN-1')), false);
+  assert.ok(!calls.some(([who]) => who === 'app'), 'no app-identity fallback, even though the app could read this issue');
+});
+
+test('canUserSeeIssue rejects anything that is not a work item key without calling Jira', async () => {
+  for (const bad of ['', null, 'KAN', '../../x', 'KAN-1/../../x', 'KAN-1?x=y']) {
+    assert.equal(await J.runAs('acc-1', () => J.canUserSeeIssue(bad)), false, String(bad));
+  }
+  assert.equal(calls.length, 0);
 });

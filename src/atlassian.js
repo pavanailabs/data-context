@@ -183,6 +183,21 @@ async function isJiraAdmin() {
   }
 }
 
+/**
+ * True when the calling user can open this work item. Used before attaching something to it.
+ * Unlike the read helpers above this NEVER falls back to the app identity: if the user's own
+ * request is refused (401 no consent, 403, 404) or fails, the answer is "no".
+ */
+async function canUserSeeIssue(key) {
+  if (!/^[A-Za-z][A-Za-z0-9]+-\d+$/.test(String(key || ''))) return false;
+  try {
+    const res = await api.asUser().requestJira(route`/rest/api/3/issue/${String(key).toUpperCase()}?fields=summary`, { headers: { Accept: 'application/json' } });
+    return !!res.ok;
+  } catch (e) {
+    return false;
+  }
+}
+
 async function listProjects() {
   const { body } = await call('jira', route`/rest/api/3/project/search?maxResults=50&orderBy=name`, { headers: { Accept: 'application/json' } });
   // Product Discovery projects hold ideas, which do not show app panels: leave them out.
@@ -283,4 +298,4 @@ async function searchPages(cql, limit = 10) {
   }
 }
 
-module.exports = { runAs, isJiraAdmin, transitionToDone, assignIssue, searchIssues, getIssue, listProjects, createIssues, searchPages, adfToText, textToAdf, getSiteUrl };
+module.exports = { runAs, isJiraAdmin, canUserSeeIssue, transitionToDone, assignIssue, searchIssues, getIssue, listProjects, createIssues, searchPages, adfToText, textToAdf, getSiteUrl };
