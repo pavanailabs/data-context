@@ -18,10 +18,12 @@ order.
    ```
    Other MCP clients take the same URL as an HTTP server. Sign in to Atlassian when the client asks
    and pick your site.
-2. A site admin enables the app's tools once: admin.atlassian.com, Apps, Sites, your site,
-   Connected apps, data-context, View app details, Tools, **Enable tools**.
-3. Check the connection by calling `list-data-assets`. If it says no schema is imported, ask an
-   admin to import one in Jira (Apps, Data Context, Import).
+2. A site admin enables the app's tools once: admin.atlassian.com → Apps → Sites → your site →
+   Connected apps → data-context → View app details → Tools → *Expose tools to MCP-compatible apps* →
+   **Enable tools**.
+3. Check the connection by calling `list-data-assets`. If it says no schema is imported, ask someone
+   to import one in Jira (Apps → Data Context → Review & import), or to press **Load demo** there to
+   try it with sample data.
 
 ## Tools
 
@@ -67,16 +69,18 @@ Quote only what the tools returned.
 Ticket PLAT-33514: "Migrate payments.amount_cents from integer to bigint".
 
 1. `find-assets-in-issue PLAT-33514` returns `payments.amount_cents`. `assess-change-impact` shows
-   that the materialized view `daily_revenue` reads the column, that another work item is already
-   changing it, and that Payments team owns it.
+   that Payments team owns it, that the materialized view `daily_revenue` reads it (so the Data &
+   Analytics team needs to know), and that it was involved in a past incident: the revenue dashboard
+   double-counted partial refunds.
 2. You write the obvious migration:
    ```sql
    -- file: 006_payments_amount_bigint.sql
    -- PLAT-33514 large B2B invoices overflow 32-bit integers
    ALTER TABLE payments ALTER COLUMN amount_cents TYPE BIGINT;
    ```
-3. `review-migration` reports a blocking error: Postgres refuses to change the type of a column that
-   a view reads, so this fails as written. [[VERIFY: exact headline text and impact level]]
+3. `review-migration` reports a blocking error, headed *Will fail as written: Postgres refuses to
+   change payments.amount_cents while daily_revenue reads it. Impact if fixed: MEDIUM.* Postgres
+   refuses to change the type of any column a view reads.
 4. You fix it by dropping the view, altering the column and recreating the view, each statement
    with its key and reason. Creating a materialized view populates it, so no refresh follows.
    ```sql
@@ -93,7 +97,9 @@ Ticket PLAT-33514: "Migrate payments.amount_cents from integer to bigint".
      WHERE p.status = 'captured'
      GROUP BY 1;
    ```
-5. `review-migration` again: no errors. [[VERIFY: remaining warnings, if any]] You show the user the
-   verdict and any warnings. The user agrees, and you call `propose-migration`.
+5. `review-migration` again: *Runs as written, with 2 warnings. Impact: MEDIUM.* The warnings: the
+   type change rewrites the table under an ACCESS EXCLUSIVE lock, and `refunds.amount_cents` keeps
+   INTEGER. You show the user the verdict and the warnings. The user agrees, and you call
+   `propose-migration`.
 6. The user merges. CI appends the migration, and the history of `payments.amount_cents` now names
    PLAT-33514 as the reason for the change.

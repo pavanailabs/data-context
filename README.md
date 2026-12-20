@@ -32,29 +32,33 @@ from the **Data Steward** Rovo agent, and in AI editors through an MCP server.
 
 ## Try it (judges, about 5 minutes)
 
-Every expected result below is marked `[[VERIFY]]` until it has been checked against the production deploy.
-
 1. **Install** the app with the installation link from the Devpost submission. It installs into Jira.
    Connect Confluence as well (offered during install, or later in admin under Connected apps →
    data-context → Connections) if you want documentation links in the answers.
-2. **Load demo.** Open **Jira → Apps → Data Context → Import**, pick a *software* project and click
-   **Load demo**. It creates demo work items (label `data-context-demo`), assigns them to you, closes
-   the historical ones, imports realistic e-commerce migrations whose comments reference them, and
-   attaches a proposed migration to the item *"Migrate payments.amount_cents from integer to bigint"*.
-   [[VERIFY: number of work items and migrations created]]
-3. **Catalog** tab: the tables and the materialized view, with owners.
-   [[VERIFY: 5 tables and 1 materialized view]]
-4. **Explore & impact**: enter `orders`, choose *Rename it*, then **Assess impact**.
-   [[VERIFY: risk level, number of foreign keys, daily_revenue listed, breakdown shown]]
+2. **Load demo.** Open **Jira → Apps → Data Context → Review & import**, pick a *software* project
+   under *Try it with demo data* and click **Load demo**. It creates 7 demo work items (label
+   `data-context-demo`), assigns them to you, closes the historical ones, imports five e-commerce
+   migrations whose comments reference them, and attaches a proposed migration to the item
+   *"Migrate payments.amount_cents from integer to bigint"*. The banner reads *Demo loaded: 5 tables,
+   1 view; understood 11 of 11 statements*, followed by the new work item keys.
+3. **Catalog** tab: five tables (customers, orders, order_items, payments, refunds) and the
+   materialized view daily_revenue, with their owners.
+4. **Explore & impact**: enter `orders`, choose *Rename it*, then **Assess impact**. It is **HIGH**.
+   *Why this score* lists every caller of the old name, the 2 tables whose foreign keys reference it
+   (order_items, payments), the view daily_revenue at 0 points (Postgres updates views on a rename),
+   and the guest-checkout incident. Open work on your site can add points.
 5. Open the demo work item **"Migrate payments.amount_cents from integer to bigint"**. Click the apps
-   icon next to the title (*View app actions*) → **Data impact**. The panel shows the proposed migration
-   and its review: the plain `ALTER … TYPE bigint` is a blocking error, because the materialized view
-   `daily_revenue` reads the column and Postgres refuses to change it.
-   [[VERIFY: panel text, verdict headline, error wording, impact level]]
-6. **Review & import the fix.** In **Import**, paste the fixed migration below, with `KEY-1` replaced by
-   the key of that work item. Click **Review**: no errors. Then choose **Append** (the default,
-   Replace, would replace the demo schema) and import.
-   [[VERIFY: button names, review shows no errors, remaining warnings if any, import result]]
+   icon next to the title (*View app actions*) → **Data impact**, or open **Data impact** under *Apps*
+   in the details column. The panel shows the proposed migration and its review, headed *Will fail as
+   written: Postgres refuses to change payments.amount_cents while daily_revenue reads it. Impact if
+   fixed: MEDIUM.* The error quotes Postgres (`cannot alter type of a column used by a view or rule`)
+   and gives the fix. Below it is the impact of the change itself: MEDIUM, with the score breakdown,
+   the teams to notify, and refunds.amount_cents under *Also affected*.
+6. **Review & import the fix.** In **Review & import**, paste the fixed migration below, with `KEY-1`
+   replaced by the key of that work item. Click **Review**: *Runs as written, with 2 warnings. Impact:
+   MEDIUM.* (the table rewrite holds a lock, and refunds.amount_cents keeps INTEGER). Then click
+   **Append to catalog**: *Appended: 5 tables, 1 view; understood 14 of 14 statements.*
+   (**Replace whole schema…** would replace the demo schema; it lists what would be removed and asks first.)
    ```sql
    -- file: 006_payments_amount_bigint.sql
    -- KEY-1 daily_revenue reads amount_cents, and Postgres refuses ALTER TYPE while it exists
@@ -72,14 +76,16 @@ Every expected result below is marked `[[VERIFY]]` until it has been checked aga
      WHERE p.status = 'captured'
      GROUP BY 1;
    ```
-7. **Catalog** → `payments.amount_cents` → **Explain**: the history now shows migration 006 linked to
-   your work item. [[VERIFY: history entry text and work item link]]
+7. **Explore & impact**: enter `payments.amount_cents` and click **Explain**. The history now shows
+   *006_payments_amount_bigint.sql · Changed type of payments.amount_cents to BIGINT*, with its reason
+   and your work item.
 8. **Confluence docs (optional, needs Confluence connected).** Create a page titled
    *"Payments data model"* in any space, with a line such as *"payments.amount_cents is an integer in
-   minor units"*. Confluence search takes a minute or two to index it. Then run **Explore & impact** for
-   `payments.amount_cents` with *Change its type*: the page is listed under **Docs**. A page edited
-   before migration 006 was appended is flagged as possibly out of date, so create it before step 6
-   if you want to see the flag. [[VERIFY: page listed under Docs; stale flag text]]
+   minor units"*. Confluence search takes a minute or two to index it. Then **Explain**
+   `payments.amount_cents` again: the page is listed under **Docs**. A page last edited before
+   migration 006 was appended is flagged *may be out of date* ("Last edited before
+   006_payments_amount_bigint.sql changed payments.amount_cents"), so create it before step 6 if you
+   want to see the flag.
 9. **CI connector (optional, Jira admin).** Open the **Connect** tab, create a token and copy the
    URL, then send a proposal:
    ```bash
@@ -88,11 +94,11 @@ Every expected result below is marked `[[VERIFY]]` until it has been checked aga
      -H "Content-Type: application/json" \
      -d '{"mode":"propose","branch":"KEY-1-demo","files":[{"name":"007_demo.sql","sql":"-- KEY-1 demo\nALTER TABLE refunds ALTER COLUMN amount_cents TYPE BIGINT;\n"}]}'
    ```
-   Use your work item's key for `KEY-1`. [[VERIFY: HTTP 202; the proposal appears on that work item's
-   panel; a wrong token returns 401]]
+   Use your work item's key for `KEY-1`. It returns 202 with `{"status":"accepted"}`, and the proposal
+   appears on that work item's **Data impact** panel, marked *via CI*. A wrong token returns 401.
 10. **MCP (optional).** Enable the tools and add the server (see below), then ask *"Use data-context:
-    what breaks if I rename orders?"* or paste a migration and ask it to review it.
-    [[VERIFY: assistant answer matches step 4]]
+    what breaks if I rename orders?"* (the same HIGH breakdown as step 4) or paste a migration and ask
+    it to review it.
 
 On a fresh site, the people listed as owners are you, because Load demo creates its work items as you.
 Team owners such as *Payments team* come from the `-- owner:` comments in the migrations.
@@ -129,8 +135,9 @@ secure DNS (Settings → Privacy and security → Security → Use secure DNS) f
 - **Risk is scored with an explained breakdown.** Each factor adds points with a reason (foreign
   keys, dependent views, primary keys, irreversible drops, NOT NULL, past incidents, open work), and
   the points add up to the score. Second-order effects are listed too, such as views that read an affected
-  view, and same-named columns in related tables that keep the old type.
-  [[VERIFY: thresholds and levels after the rename and drop rule changes]]
+  view, and same-named columns in related tables that keep the old type. Levels: LOW below 3 points,
+  MEDIUM from 3, HIGH from 7. A rename starts at 4 points (every caller of the old name) and a drop
+  at 3 (it is irreversible), so neither is ever LOW.
 - **Review rules** (`review-migration`) check a whole migration against the catalog, per dialect:
   - Postgres refuses `ALTER COLUMN … TYPE` while a view reads the column (error; drop, alter, recreate).
   - `DROP COLUMN` or `DROP TABLE` that a view or foreign key depends on fails without `CASCADE`, and
@@ -152,8 +159,10 @@ Merged migrations should update the catalog without anyone pasting SQL. The conn
 **web trigger** that accepts SQL from your pipeline.
 
 1. A Jira admin opens **Data Context → Connect** and creates a token. The token is shown once.
-   The app stores only its SHA-256 hash. The tab also shows the trigger URL and the time, mode, file
-   count and status of the last push. [[VERIFY: tab layout and button names]]
+   The app stores only its SHA-256 hash. The tab also shows the trigger URL, whether a token is set
+   (**Generate token** or **Rotate token**), the last push (time, mode, file count and status),
+   ready-made snippets for curl, the repo script, GitHub Actions and Bitbucket Pipelines, and the MCP
+   command for AI editors.
 2. Store the URL and token as pipeline secrets named `DATA_CONTEXT_URL` and `DATA_CONTEXT_TOKEN`.
 3. Copy [`ci/send-migrations.sh`](ci/send-migrations.sh) into your repository. It needs bash, git,
    python3 and curl.
@@ -227,7 +236,8 @@ example `~/.claude/skills/` for Claude Code.
 - Stored data: the schema catalog, proposals and the connector's last-push record, all in Forge
   storage. No account IDs, work item contents or page contents.
 
-Scopes are listed in `manifest.yml`. [[VERIFY: scopes unchanged: read:jira-work, write:jira-work, search:confluence, storage:app]]
+Scopes (`manifest.yml`): `read:jira-work`, `write:jira-work`, `search:confluence` and `storage:app`,
+the same as v1.0. The CI web trigger and the two new actions needed no new scopes.
 
 ---
 
